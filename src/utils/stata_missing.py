@@ -45,11 +45,25 @@ def stata_extended_missing_values(series: pd.Series) -> list[str]:
     return letters_present if has_numeric and letters_present else []
 
 
+def file_string_columns(meta) -> frozenset:
+    """
+    Columns the file itself stores as text (Stata str#/strL, SPSS A-format).
+
+    Their values are data as written: never coerced to numbers (keeps "01" apart
+    from 1, FINDINGS F-12) and a lone letter is never taken for an extended
+    missing (F-31). Extended missings only exist in numeric Stata columns.
+    """
+    types = getattr(meta, "readstat_variable_types", None) or {}
+    return frozenset(name for name, t in types.items() if t == "string")
+
+
 def replace_stata_extended_missings(
-    series: pd.Series, user_missings: list | None = None
+    series: pd.Series, user_missings: list | None = None, infer: bool = True
 ) -> pd.Series:
-    """Replace declared and inferred Stata extended missings with NaN."""
+    """Replace declared and (unless infer=False) inferred Stata extended missings with NaN."""
     out = series.replace(user_missings or [], np.nan)
+    if not infer:
+        return out
     extra = stata_extended_missing_values(out)
     if extra:
         out = out.where(~out.isin(extra), np.nan)

@@ -19,6 +19,7 @@ from src.weighted_freq_key import (
     distinct_category_values,
 )
 from src.utils.categorical import plan_frequencies_for_file
+from src.utils.csv_column_types import type_csv_columns
 from statsmodels.stats.weightstats import DescrStatsW
 from fastapi import HTTPException
 from types import SimpleNamespace
@@ -81,10 +82,15 @@ class DataDictionaryCsv:
                 
                 for encoding in encodings_to_try:
                     try:
-                        if encoding is None:
-                            df = pd.read_csv(fileinfo.file_path, usecols=usecols, dtype=dtypes)
-                        else:
-                            df = pd.read_csv(fileinfo.file_path, usecols=usecols, dtype=dtypes, encoding=encoding)
+                        # Read as text (only empty cells missing), then type each column:
+                        # keeps "01" apart from 1 and a real "NA" code (F-12, F-24).
+                        read_kwargs = dict(
+                            usecols=usecols, dtype=str, keep_default_na=False, na_values=[""]
+                        )
+                        if encoding is not None:
+                            read_kwargs["encoding"] = encoding
+                        df = pd.read_csv(fileinfo.file_path, **read_kwargs)
+                        df = type_csv_columns(df, dtypes)
                         
                         meta = SimpleNamespace()
                         meta.column_names=df.columns.tolist()

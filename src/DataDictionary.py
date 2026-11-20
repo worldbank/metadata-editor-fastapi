@@ -20,7 +20,7 @@ from src.utils.sav_reader import (
     sav_read_snapshot,
 )
 from src.utils.dta_chunked_stats import ChunkedDictionaryStats
-from src.utils.stata_missing import replace_stata_extended_missings
+from src.utils.stata_missing import file_string_columns, replace_stata_extended_missings
 from src.utils.declared_missings import (
     file_declared_missings,
     column_declared_missings,
@@ -196,11 +196,13 @@ class DataDictionary:
         }
 
 
-    def _prepare_dataframe_missings(self, df, missings):
+    def _prepare_dataframe_missings(self, df, missings, string_columns=frozenset()):
         """Apply user-missing replacement and numeric coercion used before summarization.
 
         `missings` may hold discrete codes and ranges ({"lo", "hi"}), see
-        src/utils/declared_missings.py.
+        src/utils/declared_missings.py. `string_columns` (file_string_columns(meta))
+        are text in the file: declared codes still apply, but they are neither
+        coerced to numbers nor scanned for extended-missing letters (F-12, F-31).
         """
         discrete = discrete_missings_map(missings)
         if discrete:
@@ -209,7 +211,10 @@ class DataDictionary:
 
         for col in df.columns:
             user_missings = _missing_values_as_list(discrete.get(col))
-            df[col] = replace_stata_extended_missings(df[col], user_missings)
+            is_text = col in string_columns
+            df[col] = replace_stata_extended_missings(df[col], user_missings, infer=not is_text)
+            if is_text:
+                continue
             if df[col].dtype == 'object' or pd.api.types.is_string_dtype(df[col]):
                 try:
                     non_null_values = df[col].dropna()
@@ -342,13 +347,14 @@ class DataDictionary:
 
         missings_map = params.missings or {}
         discrete_map = discrete_missings_map(missings_map)
-        stats = ChunkedDictionaryStats(list(meta.column_names))
+        string_columns = file_string_columns(meta)
+        stats = ChunkedDictionaryStats(list(meta.column_names), string_columns=string_columns)
         tally = MissingTally()
         weight_pairs = [(str(w.field), str(w.weight_field)) for w in params.weights]
         validated_weights = not weight_pairs
 
         for chunk, _chunk_meta in chunk_iter:
-            prepared = self._prepare_dataframe_missings(chunk.copy(), missings_map)
+            prepared = self._prepare_dataframe_missings(chunk.copy(), missings_map, string_columns)
             tally.add(chunk, prepared)
             chunk = prepared
             if weight_pairs and not validated_weights:
@@ -477,7 +483,7 @@ class DataDictionary:
             tally = MissingTally()
             try:
                 before = df.copy()
-                df = self._prepare_dataframe_missings(df, params.missings)
+                df = self._prepare_dataframe_missings(df, params.missings, file_string_columns(meta))
                 tally.add(before, df)
                 del before
             except Exception as e:

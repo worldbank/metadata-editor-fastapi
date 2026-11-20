@@ -49,9 +49,11 @@ class _ColumnStats:
         self.m2 = 0.0
         self.value_counts: dict[object, int] = defaultdict(int)
 
-    def update(self, series: pd.Series, user_missings: list | None = None) -> None:
+    def update(
+        self, series: pd.Series, user_missings: list | None = None, is_text: bool = False
+    ) -> None:
         user_missings = user_missings or []
-        working = replace_stata_extended_missings(series, user_missings)
+        working = replace_stata_extended_missings(series, user_missings, infer=not is_text)
         invalid = int(working.isna().sum())
         valid = working.dropna()
         self.invalid_count += invalid
@@ -64,6 +66,11 @@ class _ColumnStats:
         for key, freq in counts.items():
             canonical = normalize_category_value(key)
             self.value_counts[canonical] += int(freq)
+
+        if is_text:
+            # Text in the file (F-12): "01" is a code, not a number; no mean / min / max.
+            self.is_numeric = False
+            return
 
         numeric_values = pd.to_numeric(valid, errors="coerce")
         chunk_is_numeric = numeric_values.notna().all()
@@ -146,8 +153,9 @@ class _WeightedStats:
 class ChunkedDictionaryStats:
     """Accumulate per-column stats across DTA chunks."""
 
-    def __init__(self, column_names: list[str]) -> None:
+    def __init__(self, column_names: list[str], string_columns=frozenset()) -> None:
         self.column_names = column_names
+        self.string_columns = frozenset(string_columns)
         self.columns: dict[str, _ColumnStats] = {
             name: _ColumnStats() for name in column_names
         }
@@ -165,7 +173,9 @@ class ChunkedDictionaryStats:
             user_missings = missings.get(name, []) if missings else []
             if user_missings and not isinstance(user_missings, list):
                 user_missings = list(user_missings)
-            self.columns[name].update(df[name], user_missings=user_missings)
+            self.columns[name].update(
+                df[name], user_missings=user_missings, is_text=name in self.string_columns
+            )
 
         for field, weight_field in weight_pairs or []:
             if field not in df.columns or weight_field not in df.columns:
@@ -181,10 +191,11 @@ class ChunkedDictionaryStats:
             if weight_missings and not isinstance(weight_missings, list):
                 weight_missings = list(weight_missings)
             working[field] = replace_stata_extended_missings(
-                working[field], field_missings
+                working[field], field_missings, infer=field not in self.string_columns
             )
             working[weight_field] = replace_stata_extended_missings(
-                working[weight_field], weight_missings
+                working[weight_field], weight_missings,
+                infer=weight_field not in self.string_columns,
             )
             working.dropna(inplace=True)
             if working.empty:
