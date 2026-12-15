@@ -445,6 +445,11 @@ class IndicatorChartAggregateRequest(BaseModel):
 		False,
 		description="Also return rows with an empty value when any include_columns value is non-empty",
 	)
+	include_missing_rows: bool = Field(
+		False,
+		description="Also return every row with an empty value (observation_value is then null); "
+		"the caller drops the ones it does not need (e.g. rows without notes)",
+	)
 
 
 class IndicatorObservationKeyValidateRequest(BaseModel):

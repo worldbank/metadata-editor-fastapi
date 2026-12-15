@@ -1736,7 +1736,8 @@ async def indicator_timeseries_chart_aggregate(
 
 	include_columns: non-key columns returned per record as `attributes` {column: value} (non-empty
 	values only). With include_missing_with_columns, rows with an empty value are also returned when
-	any included column is non-empty (observation_value is then null).
+	any included column is non-empty (observation_value is then null). With include_missing_rows,
+	every row with an empty value is returned.
 	"""
 	project_id = body.project_id.strip()
 	if not project_id.isdigit():
@@ -1805,9 +1806,11 @@ async def indicator_timeseries_chart_aggregate(
 
 		include_trim = [f"trim(cast(t.{quote_identifier(r)} AS VARCHAR))" for r in include_resolved]
 		value_present = f"(t.{v_q} IS NOT NULL AND trim(cast(t.{v_q} AS VARCHAR)) <> '')"
-		if body.include_missing_with_columns and include_trim:
+		if body.include_missing_rows:
+			where_parts: List[str] = ["TRUE"]
+		elif body.include_missing_with_columns and include_trim:
 			any_included = " OR ".join(f"coalesce({it}, '') <> ''" for it in include_trim)
-			where_parts: List[str] = [f"({value_present} OR {any_included})"]
+			where_parts = [f"({value_present} OR {any_included})"]
 		else:
 			where_parts = [value_present]
 		params: List[Any] = []
