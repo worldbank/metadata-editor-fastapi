@@ -43,7 +43,9 @@ class ExportDatafile:
 
             elif file_ext.lower() == '.sav':
                 logger.debug(f"Reading SAV file: {fileinfo.file_path}")
-                df, meta = pyreadstat.read_sav(fileinfo.file_path, usecols=usecols)   
+                # user_missing=True keeps user-missing values (8/9, "DK") as data;
+                # without it they are blanked and lost on export.
+                df, meta = pyreadstat.read_sav(fileinfo.file_path, usecols=usecols, user_missing=True)
                 logger.debug(f"SAV file loaded successfully, shape: {df.shape}")
             elif file_ext.lower() == '.csv':
                 df, meta, csv_loader = load_csv_for_export(
@@ -151,8 +153,18 @@ class ExportDatafile:
 
             # For columns with user missings (e.g. .a, .b etc. in Stata)
             # try to convert to numeric
+            export_warnings = []
+
+            # Text columns: declared by the caller, or string in the source .sav/.dta.
+            # Their missing codes ("DK", "NA") are data, not Stata letters, and
+            # codes such as "01" must not be converted to numbers.
+            string_vars = self.string_columns_from_dtypes(params.dtypes)
+            string_vars |= self.string_columns_from_meta(meta)
+
             if params.export_format not in ['csv']:
                 for col in df.columns:
+                    if col in string_vars:
+                        continue
                     # only apply to columns in params.missings
                     if params.missings and col in params.missings:
                         logger.debug(f"Converting mixed column to numeric: {col}")
@@ -228,6 +240,7 @@ class ExportDatafile:
             if params.export_format == 'csv':
                 df.to_csv(output_file_path, index=False)
             elif params.export_format in ['dta','stata']:
+                stata_missings, export_warnings = self.missings_for_stata(df, params.missings, string_vars)
                 pyreadstat.write_dta(
                     df, 
                     output_file_path, 
@@ -235,11 +248,10 @@ class ExportDatafile:
                     column_labels=params.name_labels, 
                     version=pyreadstat_version,
                     variable_value_labels=variable_value_labels, 
-                    missing_user_values=params.missings)
+                    missing_user_values=stata_missings or None)
             elif params.export_format in ['spss','sav']:
                 # For SPSS export, convert special missing values to system missings
                 # SPSS doesn't support special missing values like 'a', 'b', 'c'
-                string_vars = self.string_columns_from_dtypes(params.dtypes)
                 df_for_spss, spss_missing_ranges = self.prepare_data_for_spss_export(df, params.missings, string_vars)
                 
                 # Validate that special missing values were properly converted
@@ -268,11 +280,14 @@ class ExportDatafile:
                 elapsed,
             )
             logger.debug(f"Export completed successfully to: {output_file_path}")
-            return {
+            result = {
                 'status':'success',
                 'output_file':output_file_path,
                 'output_file_size': DataUtils.sizeof_fmt(output_size)
             }
+            if export_warnings:
+                result['warnings'] = export_warnings
+            return result
             
         except Exception as e:
             error_info = {
@@ -473,6 +488,46 @@ class ExportDatafile:
         except ValueError:
             return False
         
+
+    @staticmethod
+    def missings_for_stata(df, missing_values, string_vars=None):
+        """
+        Missing declarations Stata can store, with the same rules as the editor
+        (Datafile_export::missings_for_format): only extended missings .a-.z, only on
+        numeric variables. Other codes (98, -9, "DK") and ranges are left out, so the
+        values stay ordinary data; string variables get no missings.
+
+        Returns (missings for write_dta, warnings for what was left out).
+        """
+        kept, warnings_out = {}, []
+        string_vars = string_vars or set()
+        for var, values in (missing_values or {}).items():
+            if var not in df.columns:
+                continue
+            discrete, ranges = split_missings(values)
+            if var in string_vars:
+                warnings_out.append(
+                    f"{var}: Stata cannot store missing values for string variables; left out."
+                )
+                continue
+            letters = [v for v in discrete if isinstance(v, str) and len(v) == 1 and 'a' <= v <= 'z']
+            others = [v for v in discrete if v not in letters] + [f"{lo}..{hi}" for lo, hi in ranges]
+            if letters:
+                kept[var] = letters
+            if others:
+                warnings_out.append(
+                    f"{var}: Stata only stores missing values .a to .z; "
+                    f"{', '.join(str(o) for o in others)} written as ordinary values."
+                )
+        for w in warnings_out:
+            logger.warning("Stata export: %s", w)
+        return kept, warnings_out
+
+    @staticmethod
+    def string_columns_from_meta(meta):
+        """Columns stored as strings in the source .sav/.dta (empty for CSV)."""
+        types = getattr(meta, 'readstat_variable_types', None) or {}
+        return {col for col, t in types.items() if t == 'string'}
 
     @staticmethod
     def string_columns_from_dtypes(dtypes):

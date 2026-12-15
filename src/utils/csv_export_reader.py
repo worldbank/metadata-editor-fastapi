@@ -9,6 +9,8 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 
+from src.utils.csv_column_types import NA_TOKENS, _ZERO_PADDED, type_csv_columns
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_ENCODINGS = [
@@ -44,8 +46,9 @@ def _read_csv_with_encodings(
     file_path: str,
     *,
     usecols: list[str] | None = None,
-    dtype: dict | str | None = None,
+    dtype: dict | str | type | None = None,
     nrows: int | None = None,
+    as_text: bool = False,
 ) -> tuple[pd.DataFrame, str | None]:
     last_error: Exception | None = None
     for encoding in DEFAULT_ENCODINGS:
@@ -56,6 +59,10 @@ def _read_csv_with_encodings(
                 "dtype": dtype,
                 "low_memory": False,
             }
+            if as_text:
+                # Only empty cells are missing; NA tokens are decided per column later.
+                read_kwargs["keep_default_na"] = False
+                read_kwargs["na_values"] = [""]
             if nrows is not None:
                 read_kwargs["nrows"] = nrows
             if encoding is not None:
@@ -82,10 +89,12 @@ def load_csv_legacy(
     usecols: list[str] | None = None,
     dtypes: dict | None = None,
 ) -> tuple[pd.DataFrame, SimpleNamespace]:
-    """Load CSV using the original single-pass read (unchanged behavior)."""
+    """Single-pass read as text, then typed like the data dictionary
+    (type_csv_columns), so codes such as "01" are not turned into 1."""
     df, encoding = _read_csv_with_encodings(
-        file_path, usecols=usecols, dtype=dtypes
+        file_path, usecols=usecols, dtype=str, as_text=True
     )
+    df = type_csv_columns(df, dtypes)
     logger.debug(
         "CSV legacy load succeeded with encoding %r, shape: %s",
         encoding,
@@ -156,7 +165,19 @@ def infer_csv_dtypes(
             inferred[col] = str
             continue
 
-        numeric = pd.to_numeric(non_null, errors="coerce")
+        # Zero-padded codes ("01", "007") stay text, as in the data dictionary.
+        if non_null.astype(str).str.strip().str.match(_ZERO_PADDED).any():
+            inferred[col] = str
+            continue
+
+        # NA tokens ("NA", "null") do not decide the type; they are missing only
+        # if the column turns out numeric (see na_values_for_dtypes).
+        values = non_null[~non_null.isin(NA_TOKENS)]
+        if values.empty:
+            inferred[col] = str
+            continue
+
+        numeric = pd.to_numeric(values, errors="coerce")
         if numeric.notna().all():
             if (numeric % 1 == 0).all():
                 inferred[col] = _nullable_int_dtype(float(numeric.min()), float(numeric.max()))
@@ -164,9 +185,9 @@ def infer_csv_dtypes(
                 inferred[col] = "Float64"
             continue
 
-        as_str = non_null.astype(str)
+        as_str = values.astype(str)
         if as_str.str.fullmatch(r"-?\d+").all():
-            numeric = pd.to_numeric(non_null, errors="coerce")
+            numeric = pd.to_numeric(values, errors="coerce")
             inferred[col] = _nullable_int_dtype(float(numeric.min()), float(numeric.max()))
             continue
 
@@ -183,6 +204,16 @@ def infer_csv_dtypes(
     return inferred
 
 
+def na_values_for_dtypes(dtypes: dict) -> dict[str, list[str]]:
+    """Per-column na_values: NA tokens are missing only in numeric columns, so a
+    text code such as "NA" (Namibia) is kept, as in the data dictionary."""
+    out = {}
+    for col, spec in dtypes.items():
+        numeric = isinstance(spec, str) and (spec.startswith(("Int", "Float", "int", "float")))
+        out[col] = sorted(NA_TOKENS) + [""] if numeric else [""]
+    return out
+
+
 def load_csv_optimized(
     file_path: str,
     usecols: list[str] | None = None,
@@ -193,11 +224,13 @@ def load_csv_optimized(
     missings_cols = missings_cols or set()
     user_dtypes = user_dtypes or {}
 
+    # Sample as text so zero-padded codes are still visible to the inference.
     sample_df, encoding = _read_csv_with_encodings(
         file_path,
         usecols=usecols,
-        dtype=user_dtypes or None,
+        dtype=str,
         nrows=CSV_EXPORT_SAMPLE_ROWS,
+        as_text=True,
     )
     inferred_dtypes = infer_csv_dtypes(
         sample_df,
@@ -216,6 +249,8 @@ def load_csv_optimized(
         "usecols": usecols,
         "dtype": inferred_dtypes,
         "low_memory": False,
+        "keep_default_na": False,
+        "na_values": na_values_for_dtypes(inferred_dtypes),
     }
     if encoding is not None:
         read_kwargs["encoding"] = encoding
