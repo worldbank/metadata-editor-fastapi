@@ -325,16 +325,17 @@ detect_python_executables() {
     print_error "Could not find Python with uvicorn installed"
     print_error "Please set up an environment using one of these options:"
     print_error ""
-    print_error "Option A - Conda (recommended for geospatial support):"
+    print_error "Option A - Conda:"
     print_error "  conda create -n metadata-editor python=3.11 -y"
     print_error "  conda activate metadata-editor"
-    print_error "  conda install -c conda-forge gdal fiona geopandas rasterio pyproj shapely -y"
     print_error "  pip install -r requirements.txt"
     print_error ""
     print_error "Option B - Virtual environment:"
     print_error "  python3 -m venv .venv"
     print_error "  source .venv/bin/activate"
     print_error "  pip install -r requirements.txt"
+    print_error ""
+    print_error "For geospatial support, also: pip install -r requirements-geospatial.txt"
     exit 1
 }
 

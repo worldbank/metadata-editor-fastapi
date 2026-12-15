@@ -1,18 +1,12 @@
 import os
-import sys
 import logging
 from typing import Dict, Any, Optional, Tuple, Union, List
 from pathlib import Path
 from fastapi import HTTPException
 
-# Add the external geometadatatools library to Python path
-external_path = os.path.join(os.path.dirname(__file__), '..', '..', 'external', 'geometadatatools')
-if external_path not in sys.path:
-    sys.path.insert(0, external_path)
-
-# Conditional imports for geospatial dependencies
+# Optional: installed with requirements-geospatial.txt
 try:
-    from geometadatatools import get_file_info, read_and_enrich, total_bounding_box_in_wgs84, get_data, get_images
+    from geometadatatools import get_file_info, read_and_enrich, total_bounding_box_in_wgs84, get_data, get_images, extract_layer_metadata
     GEOSPATIAL_PACKAGES_AVAILABLE = True
 except ImportError as e:
     GEOSPATIAL_PACKAGES_AVAILABLE = False
@@ -21,10 +15,47 @@ except ImportError as e:
     total_bounding_box_in_wgs84 = None
     get_data = None
     get_images = None
+    extract_layer_metadata = None
     logger = logging.getLogger(__name__)
     logger.warning(f"Geospatial packages not available: {e}")
 
 logger = logging.getLogger(__name__)
+
+
+def _vector_to_dataframe(file_path: str, layer_name: Optional[str] = None):
+    """Read a vector layer (default: the first one), with the geometry as WKT text."""
+    import pandas as pd
+
+    df = pd.DataFrame(get_data(file_path, layer_name))
+    if "geometry" in df.columns:
+        df["geometry"] = [geometry.wkt if geometry is not None else None for geometry in df["geometry"]]
+    return df
+
+
+def _raster_to_dataframe(file_path: str, band_index: int = 1):
+    """Read the pixels of a raster band that have a value, with the coordinates of their upper left corner."""
+    import numpy as np
+    import pandas as pd
+
+    with get_data(file_path) as dataset:
+        if band_index not in dataset.indexes:
+            raise ValueError(f"Band index {band_index} out of range. Available bands: 1-{dataset.count}")
+        values = dataset.read(band_index)
+        nodata = dataset.nodatavals[band_index - 1]
+        transform = dataset.transform
+
+    if nodata is None:
+        valid = np.ones(values.shape, dtype=bool)
+    elif np.isnan(nodata):
+        valid = ~np.isnan(values)
+    else:
+        valid = values != nodata
+    rows, cols = np.nonzero(valid)
+    return pd.DataFrame({
+        "x": transform.c + cols * transform.a + rows * transform.b,
+        "y": transform.f + cols * transform.d + rows * transform.e,
+        f"band_{band_index}_value": values[valid],
+    })
 
 
 class GeospatialService:
@@ -181,67 +212,19 @@ class GeospatialService:
             if not os.path.exists(file_path):
                 raise FileNotFoundError(f"File not found: {file_path}")
             
-            # Get basic file info first to determine file type and get raster stats
-            file_info = get_file_info(file_path)
-            file_type = file_info.get("type", "unknown")
-            
-            # Set default layer/band if not specified
-            if layer_name_or_band_index is None:
-                if file_type == "vector" and file_info.get("layers"):
-                    layer_name_or_band_index = file_info["layers"][0]  # Use first layer
-                elif file_type == "raster":
-                    layer_name_or_band_index = 1  # Use first band
-            
-            # Extract metadata using read_and_enrich
-            metadata = read_and_enrich(
+            # Metadata of the layer, plus file info, bounding box and raster statistics
+            metadata = extract_layer_metadata(
                 file_path,
                 layer_name_or_band_index,
                 categorical_allow_list=categorical_allow_list,
                 categorical_deny_list=categorical_deny_list
             )
-            
-            # Add file-level metadata
-            metadata["file_info"] = file_info.get("file", {})
-            metadata["file_type"] = file_type
-            metadata["layers"] = file_info.get("layers", [])
-            
-            # Add bounding box for all file types
-            try:
-                # Try to get bounding box with geohash
-                bbox = total_bounding_box_in_wgs84(file_path)
-                metadata["bounding_box"] = bbox
-            except Exception as bbox_error:
-                logger.warning(f"Failed to get bounding box with geohash: {bbox_error}")
-                # Fallback: try to get raw bounding box without geohash
-                try:
-                    from geometadatatools.geospatial_schema_elements import file_level_bounding_box_in_wgs84
-                    raw_bbox = file_level_bounding_box_in_wgs84(file_path, file_type)
-                    if raw_bbox:
-                        metadata["bounding_box"] = {
-                            "geographicBoundingBox": {
-                                "westBoundLongitude": raw_bbox["xmin"],
-                                "eastBoundLongitude": raw_bbox["xmax"],
-                                "southBoundLatitude": raw_bbox["ymin"],
-                                "northBoundLatitude": raw_bbox["ymax"],
-                            }
-                        }
-                        logger.info("Successfully extracted bounding box without geohash")
-                    else:
-                        metadata["bounding_box"] = None
-                        metadata["bounding_box_error"] = "Failed to extract bounding box coordinates"
-                except Exception as fallback_error:
-                    logger.warning(f"Fallback bounding box extraction also failed: {fallback_error}")
-                    metadata["bounding_box"] = None
-                    metadata["bounding_box_error"] = f"Bounding box extraction failed: {str(bbox_error)}"
-            
-            # Add raster-specific metadata
-            if file_type == "raster":
-                raster_stats = file_info.get("raster_stats")
-                if raster_stats:
-                    metadata["raster_stats"] = raster_stats
-                else:
-                    metadata["raster_stats"] = None
-                    logger.warning("No raster statistics available")
+            if metadata.get("bounding_box_error"):
+                logger.warning(f"{metadata['bounding_box_error']} ({file_path})")
+            if metadata["file_type"] == "raster" and not metadata.get("raster_stats"):
+                logger.warning("No raster statistics available")
+            if layer_name_or_band_index is None and metadata["layers"]:
+                layer_name_or_band_index = metadata["layers"][0]  # for the images below
             
             # Generate images if requested
             if generate_images:
@@ -325,30 +308,14 @@ class GeospatialService:
         try:
             logger.info(f"Extracting data from file: {file_path} to CSV: {csv_output_path}")
             
-            # Import the new functions
-            from geometadatatools import vector_to_dataframe, raster_to_dataframe, get_file_info
-            
             # Get file info to determine type
             file_info = get_file_info(file_path)
             file_type = file_info.get("type", "unknown")
             
             if file_type == "vector":
-                # Extract vector data with geometry as WKT for CSV compatibility
-                df = vector_to_dataframe(
-                    file_path,
-                    layer_name=layer_name_or_band_index,
-                    include_geometry=True,
-                    geometry_format="wkt"
-                )
+                df = _vector_to_dataframe(file_path, layer_name_or_band_index)
             elif file_type == "raster":
-                # Extract raster data with coordinates
-                band_index = int(layer_name_or_band_index) if layer_name_or_band_index else 1
-                df = raster_to_dataframe(
-                    file_path,
-                    band_index=band_index,
-                    include_coordinates=True,
-                    exclude_nodata=True
-                )
+                df = _raster_to_dataframe(file_path, int(layer_name_or_band_index or 1))
             else:
                 raise ValueError(f"Unsupported file type: {file_type}")
             

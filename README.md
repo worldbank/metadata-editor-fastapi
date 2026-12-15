@@ -39,7 +39,7 @@ Copy `.env.example` to `.env` before starting. The application **will not start*
 ## Requirements
 
 - Python **3.11+**
-- [Miniconda3](https://www.anaconda.com/docs/getting-started/miniconda/main) — recommended for production and geospatial features
+- [Miniconda3](https://www.anaconda.com/docs/getting-started/miniconda/main) — optional; the Windows and Linux service guides use it
 - Metadata Editor web app on the **same machine**
 
 Core Python dependencies are listed in [`requirements.txt`](requirements.txt).
@@ -61,29 +61,24 @@ Edit `.env` and set at minimum:
 
 ### 2. Python environment
 
-Use **one** of the options below. Choose **Option 1 (Conda)** when you need geospatial endpoints or are on Windows. Choose **Option 2 (`.venv`)** when you only need core features — suitable for development and production alike.
+Use **one** of the options below. Both support all features, including the geospatial endpoints.
 
-#### Option 1: Conda (`metadata-editor` env) — recommended
+#### Option 1: Conda (`metadata-editor` env)
 
-Best when you need **geospatial** endpoints or are installing on **Windows**. GDAL and related native libraries come from `conda-forge`.
-
-Full step-by-step: **[Geospatial Installation Guide](README-geospatial.md)** — follow Steps 1–4 even if you only need core features today.
-
-Summary:
+The service installation guides in [deploy/](deploy/README.md) use this option.
 
 ```bash
 conda create -n metadata-editor python=3.11 -y
 conda activate metadata-editor
-conda install -c conda-forge gdal fiona geopandas rasterio pyproj shapely -y   # skip if core-only
 pip install -r requirements.txt
-pip install metadataschemas pygeohash matplotlib   # geospatial only; see README-geospatial.md
+pip install -r requirements-geospatial.txt   # geospatial only; see README-geospatial.md
 ```
 
 On Windows, enable “Add Miniconda3 to PATH” during install so `start.bat` and the Windows service installer can find conda.
 
-#### Option 2: Virtual environment (core features, no geospatial)
+#### Option 2: Virtual environment
 
-Lightweight option when you do **not** need geospatial endpoints — works well for local development and for production when you only need Stata, SPSS, and CSV processing. Use **`.venv`**; the start scripts look for this directory name.
+Use **`.venv`**; the start scripts look for this directory name.
 
 **Linux / macOS:**
 
@@ -109,11 +104,15 @@ Only if you cannot use Conda or a virtual environment — for example, a throwaw
 pip install -r requirements.txt
 ```
 
-> **Warning:** This installs into the active Python environment (often system-wide). It can conflict with OS-managed packages on Linux, does not support geospatial endpoints, and is unsuitable for production. Prefer Option 1 or Option 2.
+> **Warning:** This installs into the active Python environment (often system-wide). It can conflict with OS-managed packages on Linux, and is unsuitable for production. Prefer Option 1 or Option 2.
 
 ### Optional: Geospatial endpoints
 
-Requires the Conda + `conda-forge` setup in Option 1. See **[README-geospatial.md](README-geospatial.md)**.
+```bash
+pip install -r requirements-geospatial.txt
+```
+
+See **[README-geospatial.md](README-geospatial.md)**.
 
 ### Optional: Metadata reviewer
 

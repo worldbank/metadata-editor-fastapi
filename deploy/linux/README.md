@@ -51,7 +51,7 @@ The install script defaults to `HOST=127.0.0.1`. Override with `HOST=0.0.0.0` on
 
 - Linux with systemd (Ubuntu 18.04+, Debian 10+, RHEL/CentOS/Rocky 8+)
 - Miniconda3 installed with the `metadata-editor` conda environment set up  
-  → See [README-geospatial.md](../../README-geospatial.md) for conda environment setup
+  → See [README.md](../../README.md#installation) for conda environment setup
 - The application deployed to its target directory (e.g. `/opt/metadata-editor` or `/var/www/metadata-editor`)
 - A `.env` file in the project root — copy from `.env.example` and configure at minimum:
 

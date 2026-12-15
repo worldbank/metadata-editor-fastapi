@@ -11,5 +11,5 @@ Scripts and guides for running editor-fastapi as a managed background service.
 
 ## Geospatial environment
 
-See [README-geospatial.md](../README-geospatial.md) for Miniconda3 setup and
-GDAL installation before deploying as a service.
+See [README-geospatial.md](../README-geospatial.md) to install the geospatial
+features before deploying as a service.

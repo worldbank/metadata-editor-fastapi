@@ -227,16 +227,17 @@ for %%P in (python python3) do (
 echo [ERROR] Could not find Python with uvicorn installed.
 echo [ERROR] Please set up an environment using one of these options:
 echo.
-echo [ERROR] Option A - Conda (recommended for geospatial support):
+echo [ERROR] Option A - Conda:
 echo [ERROR]   conda create -n metadata-editor python=3.11 -y
 echo [ERROR]   conda activate metadata-editor
-echo [ERROR]   conda install -c conda-forge gdal fiona geopandas rasterio pyproj shapely -y
 echo [ERROR]   pip install -r requirements.txt
 echo.
 echo [ERROR] Option B - Virtual environment:
 echo [ERROR]   python -m venv .venv
 echo [ERROR]   .venv\Scripts\activate
 echo [ERROR]   pip install -r requirements.txt
+echo.
+echo [ERROR] For geospatial support, also: pip install -r requirements-geospatial.txt
 exit /b 1
 
 :python_found
