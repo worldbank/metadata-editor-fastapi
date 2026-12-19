@@ -77,6 +77,7 @@ class ExportDatafile:
         
 
     def export_file(self, params: DictParams):
+        incomplete_file = None
         try:
             started_at = time.monotonic()
             file_size = (
@@ -225,11 +226,10 @@ class ExportDatafile:
             else:
                 base_name = os.path.splitext(os.path.basename(params.file_path))[0]
 
-            output_folder_path = os.path.join(os.path.dirname(params.file_path), "tmp")
+            output_folder_path = params.output_folder or os.path.join(os.path.dirname(params.file_path), "tmp")
             output_file_path = os.path.join(output_folder_path, f"{base_name}.{file_ext_out}")
 
-            if not os.path.exists(output_folder_path):
-                os.makedirs(output_folder_path)
+            os.makedirs(output_folder_path, exist_ok=True)
 
             # check if user has write permissions to the output folder
             if not os.access(output_folder_path, os.W_OK):
@@ -237,6 +237,7 @@ class ExportDatafile:
 
             logger.debug(f"Exporting to format: {params.export_format}, output path: {output_file_path}")
 
+            incomplete_file = output_file_path
             if params.export_format == 'csv':
                 df.to_csv(output_file_path, index=False)
             elif params.export_format in ['dta','stata']:
@@ -269,6 +270,7 @@ class ExportDatafile:
             else:
                 raise Exception("file format not supported: " + params.export_format)
 
+            incomplete_file = None
             elapsed = time.monotonic() - started_at
             output_size = os.path.getsize(output_file_path)
             logger.info(
@@ -290,6 +292,12 @@ class ExportDatafile:
             return result
             
         except Exception as e:
+            if incomplete_file and os.path.isfile(incomplete_file):
+                try:
+                    os.unlink(incomplete_file)
+                except OSError:
+                    logger.warning("Could not remove incomplete export: %s", incomplete_file)
+
             error_info = {
                 "error_type": type(e).__name__,
                 "error_message": str(e),

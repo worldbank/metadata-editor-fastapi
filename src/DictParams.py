@@ -30,4 +30,5 @@ class DictParams(BaseModel):
     export_format: str = "csv"
     export_options: Optional[Dict[str, Any]] = {}  # format-specific options (e.g. {"version": 14} for Stata)
     output_filename: Optional[str] = None  # desired output filename (without extension); defaults to source file's base name
+    output_folder: Optional[str] = None  # folder for the exported file; defaults to a tmp folder next to the source file
     exclude_fields: List[str] = []  # field names to remove from exported file

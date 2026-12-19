@@ -858,7 +858,8 @@ async def write_data_dictionary_file(jobid, params: DictParams):
 @app.post("/export-data-queue")
 async def export_data_queue(params: DictParams):
     file_path = resolve_safe_path_http(params.file_path, label="file_path")
-    params = params.model_copy(update={"file_path": file_path})
+    output_folder = resolve_safe_path_http(params.output_folder, label="output_folder") if params.output_folder else None
+    params = params.model_copy(update={"file_path": file_path, "output_folder": output_folder})
     #print ("export_data_queue", params)
     jobid='job-' + str(time.time())
     current_time = datetime.datetime.now().isoformat()
@@ -909,7 +910,8 @@ async def process_microdata_queue(params: DataProcessingParams):
 
 async def export_data_file(jobid, params: DictParams):
     file_path = resolve_safe_path(params.file_path)
-    params = params.model_copy(update={"file_path": file_path})
+    output_folder = resolve_safe_path(params.output_folder) if params.output_folder else None
+    params = params.model_copy(update={"file_path": file_path, "output_folder": output_folder})
     loop = asyncio.get_running_loop()
     file_ext=os.path.splitext(file_path)[1]
 
