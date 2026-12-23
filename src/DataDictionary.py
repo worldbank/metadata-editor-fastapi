@@ -20,6 +20,7 @@ from src.utils.sav_reader import (
     sav_read_snapshot,
 )
 from src.utils.dta_chunked_stats import ChunkedDictionaryStats
+from src.utils.date_formats import date_category, format_schema
 from src.utils.stata_missing import file_string_columns, replace_stata_extended_missings
 from src.utils.declared_missings import (
     file_declared_missings,
@@ -329,7 +330,6 @@ class DataDictionary:
             "var_catgry": variable_categories,
             "var_catgry_labels": self.variable_categories(meta, variable_name),
             "var_format": self.variable_format(meta, variable_name),
-            "var_format_original": self.variable_format(meta, variable_name),
         }
 
     def _weighted_freq_from_stats(self, weighted_stats):
@@ -789,56 +789,36 @@ class DataDictionary:
                     }
                 ]
 
-    def variable_format(self, meta,variable_name):
+    def variable_format(self, meta, variable_name):
+        """DDI-aligned var_format: type, the file's format name, and its date category.
 
-        variable_type=meta.readstat_variable_types[variable_name]
+        name: the format as the file states it (%td, %10.0g, DATE11, F8.2);
+        category: date, datetime or time when the format is one (omitted otherwise);
+        schema: SPSS for .sav, other for Stata.
+        """
+        variable_type = meta.readstat_variable_types[variable_name]
+        fmt = meta.original_variable_types.get(variable_name)
 
-        output={
+        output = {
             "type": "unknown",
-            "schema": "other",
+            "schema": format_schema(meta),
             "readstat_type": variable_type,
-            "data_format": meta.original_variable_types[variable_name],
-            "is_date": self.is_date(meta, variable_name)
         }
+        if isinstance(fmt, str) and fmt.strip():
+            output["name"] = fmt.strip()
 
-        if variable_type == 'double' or variable_type == 'float' or variable_type[:3] == 'int':
+        if variable_type in ("double", "float") or variable_type[:3] == "int":
             output["type"] = "numeric"
-            output["schema"] = "other"
-        elif variable_type == 'object' or variable_type == 'string':
+        elif variable_type in ("object", "string"):
             output["type"] = "character"
-            output["schema"] = "other"
         else:
             output["original_type"] = variable_type
-            output["schema"] = "other"
-        
+
+        # A date format on a string variable does not make its text a date.
+        category = date_category(fmt) if output["type"] == "numeric" else None
+        if category:
+            output["category"] = category
         return output
-
-
-
-    def is_date(self, meta, variable_name):
-        """Return True if the variable is a date (Stata, SPSS, or SAS)"""
-        data_format_original = meta.original_variable_types.get(variable_name)
-
-        if not isinstance(data_format_original, str):
-            return False
-
-        stata_date_formats = ("%td", "%tm", "%tq", "%tw", "%th", "%tc", "%ty")
-        spss_date_prefixes = ("DATE", "ADATE", "EDATE", "SDATE", "JDATE", "DATETIME", "TIME", "DTIME", "WKDAY", "MONTH")
-        sas_date_prefixes = ("DATE", "DATETIME", "YYMMDD", "MMDDYY", "DDMMYY", "TOD", "DT", "DTDATE", "TIME", "WEEKDATE", "WORDDATE")
-
-        fmt = data_format_original.strip().upper().rstrip('.')
-
-        # Check Stata (starts with %t)
-        if data_format_original.startswith(stata_date_formats):
-            return True
-        # Check SPSS
-        elif any(fmt.startswith(prefix) for prefix in spss_date_prefixes):
-            return True
-        # Check SAS
-        elif any(fmt.startswith(prefix) for prefix in sas_date_prefixes):
-            return True
-        else:
-            return False
 
 
     def variable_missing_values(self, meta,variable_name):
@@ -998,7 +978,6 @@ class DataDictionary:
             #    }
             #],
             "var_format": self.variable_format(meta,variable_name),
-            "var_format_original": self.variable_format(meta,variable_name)           
                 # {
                 #   "type": "numeric",
                 #   "schema": "other"

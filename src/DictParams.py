@@ -32,3 +32,6 @@ class DictParams(BaseModel):
     output_filename: Optional[str] = None  # desired output filename (without extension); defaults to source file's base name
     output_folder: Optional[str] = None  # folder for the exported file; defaults to a tmp folder next to the source file
     exclude_fields: List[str] = []  # field names to remove from exported file
+    # Date variables for export: {name: {"category": "date|datetime|time", "name": "%td",
+    # "source_name": "%td"}}; see src/utils/date_export.py.
+    date_formats: Dict[str, Dict[str, Any]] = {}

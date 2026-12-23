@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import logging
 import os
 from collections.abc import Iterator
@@ -10,6 +11,8 @@ from types import SimpleNamespace
 
 import pandas as pd
 import pyreadstat
+
+from src.utils.date_formats import date_category
 
 logger = logging.getLogger(__name__)
 
@@ -287,6 +290,54 @@ def _probe_pyreadstat_read(
     pyreadstat.read_dta(file_path, **sample_kwargs)
 
 
+_STATA_DAY_CUSTOM = re.compile(r"^%-?td.+")
+_STATA_CLOCK_CUSTOM = re.compile(r"^%-?t[cC].+")
+
+
+def custom_date_formats(original_variable_types: dict) -> tuple[list[str], list[str]]:
+    """Stata day / clock formats with a display part (e.g. %tcCCYY-NN-DD_HH:MM:SS).
+
+    pyreadstat converts only the Stata formats it knows; others come back as raw day or
+    millisecond counts. These lists go to its extra_date_formats / extra_datetime_formats.
+    Time-of-day clocks (%tcHH:MM:SS) are left out: pyreadstat already reads them as times.
+    """
+    dates, datetimes = set(), set()
+    for fmt in (original_variable_types or {}).values():
+        if not isinstance(fmt, str):
+            continue
+        fmt = fmt.strip()
+        if _STATA_DAY_CUSTOM.match(fmt) and date_category(fmt) == "date":
+            dates.add(fmt)
+        elif _STATA_CLOCK_CUSTOM.match(fmt) and date_category(fmt) == "datetime":
+            datetimes.add(fmt)
+    return sorted(dates), sorted(datetimes)
+
+
+def _with_custom_date_formats(file_path: str, kwargs: dict) -> dict:
+    """kwargs plus the file's custom Stata date formats, if reading still works with them."""
+    try:
+        meta_kwargs = dict(kwargs)
+        meta_kwargs["metadataonly"] = True
+        meta_kwargs["usecols"] = None
+        _, meta = pyreadstat.read_dta(file_path, **meta_kwargs)
+        dates, datetimes = custom_date_formats(getattr(meta, "original_variable_types", {}))
+    except Exception:  # metadata already read once by the probe; keep what worked
+        return kwargs
+    if not dates and not datetimes:
+        return kwargs
+    extended = dict(kwargs)
+    if dates:
+        extended["extra_date_formats"] = dates
+    if datetimes:
+        extended["extra_datetime_formats"] = datetimes
+    try:
+        _probe_pyreadstat_read(file_path, extended, require_data_sample=True)
+    except Exception as e:
+        logger.warning("Custom Stata date formats not usable for %s (%s); read as numbers", file_path, e)
+        return kwargs
+    return extended
+
+
 def _resolve_pyreadstat_kwargs(
     file_path: str,
     usecols: list[str] | None = None,
@@ -309,7 +360,7 @@ def _resolve_pyreadstat_kwargs(
                 kwargs["encoding"] = encoding
             try:
                 _probe_pyreadstat_read(file_path, kwargs, require_data_sample=True)
-                return kwargs
+                return _with_custom_date_formats(file_path, kwargs)
             except UnicodeDecodeError as e:
                 saw_recoverable_error = True
                 last_error = e
