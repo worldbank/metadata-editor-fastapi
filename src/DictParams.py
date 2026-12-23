@@ -35,3 +35,6 @@ class DictParams(BaseModel):
     # Date variables for export: {name: {"category": "date|datetime|time", "name": "%td",
     # "source_name": "%td"}}; see src/utils/date_export.py.
     date_formats: Dict[str, Dict[str, Any]] = {}
+    # Numeric display formats for Stata/SPSS export: {name: "%04.0f" | "N4" | "F8.2" | ...},
+    # the stored or user-edited format; see src/utils/display_formats.py.
+    display_formats: Dict[str, str] = {}

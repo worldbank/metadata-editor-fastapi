@@ -20,6 +20,7 @@ import logging
 import traceback
 from src.utils.declared_missings import split_missings
 from src.utils.date_export import apply_date_formats
+from src.utils.display_formats import display_formats_for_export
 
 # Configure logging
 logger = logging.getLogger(__name__)
@@ -253,6 +254,8 @@ class ExportDatafile:
                 # pyreadstat cannot write strL: fit long text into str# (cut and reported)
                 df, pyreadstat_version, text_warnings = fit_stata_strings(df, pyreadstat_version)
                 export_warnings = list(export_warnings or []) + text_warnings
+                stata_formats, format_warnings = self.variable_formats(df, params, 'dta', date_variable_format)
+                export_warnings = list(export_warnings or []) + format_warnings
                 pyreadstat.write_dta(
                     df, 
                     output_file_path, 
@@ -261,7 +264,7 @@ class ExportDatafile:
                     version=pyreadstat_version,
                     variable_value_labels=variable_value_labels, 
                     missing_user_values=stata_missings or None,
-                    variable_format=date_variable_format or None)
+                    variable_format=stata_formats or None)
             elif params.export_format in ['spss','sav']:
                 # For SPSS export, convert special missing values to system missings
                 # SPSS doesn't support special missing values like 'a', 'b', 'c'
@@ -274,7 +277,9 @@ class ExportDatafile:
                 # Prepare value labels for SPSS export (numeric keys for numeric columns, all keys for string columns)
                 spss_value_labels = self.prepare_value_labels_for_spss_export(variable_value_labels, df_for_spss)
                 
-                pyreadstat.write_sav(df_for_spss, output_file_path, missing_ranges=spss_missing_ranges, variable_value_labels=spss_value_labels, column_labels=params.name_labels, variable_format=date_variable_format or None)
+                spss_formats, format_warnings = self.variable_formats(df_for_spss, params, 'sav', date_variable_format)
+                export_warnings = list(export_warnings or []) + format_warnings
+                pyreadstat.write_sav(df_for_spss, output_file_path, missing_ranges=spss_missing_ranges, variable_value_labels=spss_value_labels, column_labels=params.name_labels, variable_format=spss_formats or None)
             elif params.export_format == 'json':
                 df.to_json(output_file_path, orient='records')
             elif params.export_format in ['sas','xpt']:
@@ -329,6 +334,17 @@ class ExportDatafile:
             logger.error(f"Export file failed: {error_info}")
             raise Exception(f"Export failed in export_file: {str(e)}") from e
 
+
+    @staticmethod
+    def variable_formats(df, params, target, date_variable_format):
+        """Display formats to write: numeric display formats (src/utils/display_formats.py)
+        for columns that are numeric in df, then the date formats, which win."""
+        numeric_cols = [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c])]
+        formats, warnings = display_formats_for_export(
+            params.display_formats, target, numeric_cols, skip=(date_variable_format or {}).keys()
+        )
+        formats.update(date_variable_format or {})
+        return formats, warnings
 
     def convert_mixed_column(self, series):
         """
