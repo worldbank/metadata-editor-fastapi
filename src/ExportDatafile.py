@@ -12,12 +12,15 @@ from src.VarInfo import VarInfo
 from src.DictParams import DictParams
 from src.DataUtils import DataUtils
 from src.utils.dta_reader import read_dta
+from src.utils.stata_strings import fit_stata_strings
 from src.utils.csv_export_reader import load_csv_for_export
 from statsmodels.stats.weightstats import DescrStatsW
 from types import SimpleNamespace
 import logging
 import traceback
 from src.utils.declared_missings import split_missings
+from src.utils.date_export import apply_date_formats
+from src.utils.display_formats import display_formats_for_export
 
 # Configure logging
 logger = logging.getLogger(__name__)
@@ -152,6 +155,11 @@ class ExportDatafile:
             # 
             # For SPSS: Skip conversion of object/string columns as SPSS supports string data types
 
+            # Date variables: written as dates of the target format (src/utils/date_export.py).
+            date_variable_format, date_columns, date_warnings = apply_date_formats(
+                df, params.date_formats, params.export_format
+            )
+
             # For columns with user missings (e.g. .a, .b etc. in Stata)
             # try to convert to numeric
             export_warnings = []
@@ -164,7 +172,7 @@ class ExportDatafile:
 
             if params.export_format not in ['csv']:
                 for col in df.columns:
-                    if col in string_vars:
+                    if col in string_vars or col in date_columns:
                         continue
                     # only apply to columns in params.missings
                     if params.missings and col in params.missings:
@@ -216,7 +224,8 @@ class ExportDatafile:
             #   version 13 → Stata 13/15 (dta release 117)
             #   version 14 → Stata 14/15/16 (dta release 118)
             #   version 15 → Stata 15/16/17/18 (dta release 119)
-            pyreadstat_version = export_opts.get("version", 12) if params.export_format in ['dta', 'stata'] else None
+            # No version asked for: the default unless the text needs a newer one (fit_stata_strings)
+            pyreadstat_version = export_opts.get("version") if params.export_format in ['dta', 'stata'] else None
 
             # Use client-supplied output_filename if provided, otherwise fall back to the source file's base name
             file_ext_out = file_formats[params.export_format]
@@ -242,6 +251,11 @@ class ExportDatafile:
                 df.to_csv(output_file_path, index=False)
             elif params.export_format in ['dta','stata']:
                 stata_missings, export_warnings = self.missings_for_stata(df, params.missings, string_vars)
+                # pyreadstat cannot write strL: fit long text into str# (cut and reported)
+                df, pyreadstat_version, text_warnings = fit_stata_strings(df, pyreadstat_version)
+                export_warnings = list(export_warnings or []) + text_warnings
+                stata_formats, format_warnings = self.variable_formats(df, params, 'dta', date_variable_format)
+                export_warnings = list(export_warnings or []) + format_warnings
                 pyreadstat.write_dta(
                     df, 
                     output_file_path, 
@@ -249,7 +263,8 @@ class ExportDatafile:
                     column_labels=params.name_labels, 
                     version=pyreadstat_version,
                     variable_value_labels=variable_value_labels, 
-                    missing_user_values=stata_missings or None)
+                    missing_user_values=stata_missings or None,
+                    variable_format=stata_formats or None)
             elif params.export_format in ['spss','sav']:
                 # For SPSS export, convert special missing values to system missings
                 # SPSS doesn't support special missing values like 'a', 'b', 'c'
@@ -262,11 +277,13 @@ class ExportDatafile:
                 # Prepare value labels for SPSS export (numeric keys for numeric columns, all keys for string columns)
                 spss_value_labels = self.prepare_value_labels_for_spss_export(variable_value_labels, df_for_spss)
                 
-                pyreadstat.write_sav(df_for_spss, output_file_path, missing_ranges=spss_missing_ranges, variable_value_labels=spss_value_labels, column_labels=params.name_labels)
+                spss_formats, format_warnings = self.variable_formats(df_for_spss, params, 'sav', date_variable_format)
+                export_warnings = list(export_warnings or []) + format_warnings
+                pyreadstat.write_sav(df_for_spss, output_file_path, missing_ranges=spss_missing_ranges, variable_value_labels=spss_value_labels, column_labels=params.name_labels, variable_format=spss_formats or None)
             elif params.export_format == 'json':
                 df.to_json(output_file_path, orient='records')
             elif params.export_format in ['sas','xpt']:
-                pyreadstat.write_xport(df,output_file_path)
+                pyreadstat.write_xport(df, output_file_path, variable_format=date_variable_format or None)
             else:
                 raise Exception("file format not supported: " + params.export_format)
 
@@ -287,6 +304,7 @@ class ExportDatafile:
                 'output_file':output_file_path,
                 'output_file_size': DataUtils.sizeof_fmt(output_size)
             }
+            export_warnings = list(date_warnings) + list(export_warnings or [])
             if export_warnings:
                 result['warnings'] = export_warnings
             return result
@@ -316,6 +334,17 @@ class ExportDatafile:
             logger.error(f"Export file failed: {error_info}")
             raise Exception(f"Export failed in export_file: {str(e)}") from e
 
+
+    @staticmethod
+    def variable_formats(df, params, target, date_variable_format):
+        """Display formats to write: numeric display formats (src/utils/display_formats.py)
+        for columns that are numeric in df, then the date formats, which win."""
+        numeric_cols = [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c])]
+        formats, warnings = display_formats_for_export(
+            params.display_formats, target, numeric_cols, skip=(date_variable_format or {}).keys()
+        )
+        formats.update(date_variable_format or {})
+        return formats, warnings
 
     def convert_mixed_column(self, series):
         """
